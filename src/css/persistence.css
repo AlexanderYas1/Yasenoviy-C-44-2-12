@@ -47,6 +47,9 @@
 .tf7-settings-table th { width: 42%; color: #a9c1da; font-weight: 600; }
 .tf7-settings-ok { color: #a9ecd0; }
 .tf7-settings-warn { color: #ffd98a; }
+/* Робота 2.12: блок «Сервер REST API» */
+.tf7-api-panel .tf7-api-check { margin-top: 16px; }
+.tf7-api-url { word-break: break-all; }
 
 @media (max-width: 680px) {
   .tf7-persistence { align-items: flex-start; flex-direction: column; }
