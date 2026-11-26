@@ -5,6 +5,7 @@ import { useTasksStore } from '../store/tasks'
 import { useProjectsStore } from '../store/projects'
 import { readStorageInfo } from '../services/database'
 import { persistenceState } from '../services/persistence'
+import { API_BASE_URL, getHealth, getStats } from '../services/taskflowApi'
 import '../css/task-components.css'
 import '../css/task-list.css'
 import '../css/persistence.css'
@@ -45,7 +46,36 @@ async function refresh() {
   }
 }
 
+// Робота 2.12: перевірка з'єднання з taskflow-api. Дані сервера демонстраційні
+// й не записуються до Pinia чи IndexedDB.
+const api = ref({ state: 'idle', message: '', stats: null, checkedAt: null })
+const apiStateClass = computed(() => ({
+  ok: 'tf7-settings-ok', error: 'tf7-settings-warn',
+})[api.value.state] || '')
+
+async function checkApi() {
+  api.value = { ...api.value, state: 'loading', message: 'Перевірка з’єднання…' }
+  try {
+    const health = await getHealth()
+    const stats = await getStats()
+    api.value = {
+      state: 'ok',
+      message: `Доступний: status = ${health.status}, service = ${health.service}`,
+      stats,
+      checkedAt: new Date(),
+    }
+  } catch (reason) {
+    api.value = {
+      state: 'error',
+      message: reason.status ? `HTTP ${reason.status}: ${reason.message}` : reason.message,
+      stats: null,
+      checkedAt: new Date(),
+    }
+  }
+}
+
 onMounted(refresh)
+onMounted(checkApi)
 </script>
 
 <template>
@@ -105,6 +135,27 @@ onMounted(refresh)
           </table>
         </section>
       </template>
+
+      <!-- Робота 2.12: стан серверної частини taskflow-api -->
+      <section class="tf5-panel tf7-api-panel" aria-label="Сервер REST API" aria-live="polite">
+        <h2>Сервер REST API</h2>
+        <table class="tf7-settings-table">
+          <tbody>
+            <tr><th>Адреса API</th><td class="tf7-api-url">{{ API_BASE_URL }}</td></tr>
+            <tr><th>Стан</th><td class="tf7-api-state" :class="apiStateClass">{{ api.message || '—' }}</td></tr>
+            <template v-if="api.stats">
+              <tr><th>Демонстраційних завдань на сервері</th><td class="tf7-api-total">{{ api.stats.total }}</td></tr>
+              <tr>
+                <th>За статусами (GET /api/stats)</th>
+                <td>заплановано {{ api.stats.byStatus.todo }}, у роботі {{ api.stats.byStatus.progress }}, виконано {{ api.stats.byStatus.done }}</td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+        <button type="button" class="tf5-btn tf7-api-check" :disabled="api.state === 'loading'" @click="checkApi">
+          Перевірити з’єднання з API
+        </button>
+      </section>
     </div>
 
     <template #fixed>

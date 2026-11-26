@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "yasenoviy-c-44-2-3",
+  "name": "yasenoviy-c-44-2-12",
   "compatibility_date": "2026-10-16",
   "build": {
     "command": "npm run build"
