@@ -3,6 +3,7 @@ import TasksPage from './pages/TasksPage.vue';
 import AboutPage from './pages/AboutPage.vue';
 import HelpPage from './pages/HelpPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
+import ServerDataPage from './pages/ServerDataPage.vue';
 
 const routes = [
   { path: '/', component: HomePage },
@@ -11,6 +12,8 @@ const routes = [
   { path: '/help/', component: HelpPage },
   // Робота 2.10, дод. завдання 5: відомості про локальну базу IndexedDB
   { path: '/settings/', component: SettingsPage },
+  // Робота 2.13: проєкти й завдання з серверної бази D1
+  { path: '/server-data/', component: ServerDataPage },
 ];
 
 export default routes;

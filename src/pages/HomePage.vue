@@ -39,6 +39,11 @@ function projectTitleFor(task) {
         <p>Контролюйте виконання завдань і пріоритети. Проєктів: {{ projectCount }}.</p>
       </section>
 
+      <!-- Робота 2.13: перехід до окремого екрана серверних даних (D1) -->
+      <f7-block class="tf8-server-link">
+        <f7-link href="/server-data/">Серверні дані</f7-link>
+      </f7-block>
+
       <!-- 2.5, дод. завдання 3: показники через компонент TaskCounter -->
       <section class="tf3-stat-grid tf3-stat-grid--4">
         <TaskCounter label="Усього завдань" :count="totalTasks" />

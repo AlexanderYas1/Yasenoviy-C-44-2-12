@@ -5,7 +5,8 @@ import { useTasksStore } from '../store/tasks'
 import { useProjectsStore } from '../store/projects'
 import { readStorageInfo } from '../services/database'
 import { persistenceState } from '../services/persistence'
-import { API_BASE_URL, getHealth, getStats } from '../services/taskflowApi'
+import { API_BASE_URL, getHealth } from '../services/taskflowApi'
+import { statisticsApi } from '../services/d1-client'
 import '../css/task-components.css'
 import '../css/task-list.css'
 import '../css/persistence.css'
@@ -57,10 +58,11 @@ async function checkApi() {
   api.value = { ...api.value, state: 'loading', message: 'Перевірка з’єднання…' }
   try {
     const health = await getHealth()
-    const stats = await getStats()
+    // Робота 2.13: статистика з бази D1 (GET /api/statistics) замість демонстраційного /api/stats
+    const stats = await statisticsApi.get()
     api.value = {
       state: 'ok',
-      message: `Доступний: status = ${health.status}, service = ${health.service}`,
+      message: `Доступний: status = ${health.status}, database = ${health.database}`,
       stats,
       checkedAt: new Date(),
     }
@@ -144,10 +146,10 @@ onMounted(checkApi)
             <tr><th>Адреса API</th><td class="tf7-api-url">{{ API_BASE_URL }}</td></tr>
             <tr><th>Стан</th><td class="tf7-api-state" :class="apiStateClass">{{ api.message || '—' }}</td></tr>
             <template v-if="api.stats">
-              <tr><th>Демонстраційних завдань на сервері</th><td class="tf7-api-total">{{ api.stats.total }}</td></tr>
+              <tr><th>Завдань у базі D1</th><td class="tf7-api-total">{{ api.stats.total }} (проєктів: {{ api.stats.projects }})</td></tr>
               <tr>
-                <th>За статусами (GET /api/stats)</th>
-                <td>заплановано {{ api.stats.byStatus.todo }}, у роботі {{ api.stats.byStatus.progress }}, виконано {{ api.stats.byStatus.done }}</td>
+                <th>За статусами (GET /api/statistics)</th>
+                <td>до виконання {{ api.stats.byStatus.todo }}, у роботі {{ api.stats.byStatus.in_progress }}, виконано {{ api.stats.byStatus.done }}</td>
               </tr>
             </template>
           </tbody>

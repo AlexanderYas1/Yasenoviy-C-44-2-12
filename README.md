@@ -10,6 +10,18 @@ PWA-застосунок для управління завданнями на V
 - Опублікований API: https://taskflow-api.sashkadancer2006.workers.dev/api/health
 - Документація API: [taskflow-api/README.md](taskflow-api/README.md)
 
+### Робота 2.13: база даних Cloudflare D1 (гілка `practical-10-d1`)
+
+`taskflow-api` зберігає проєкти й завдання в базі D1 `taskflow-db` (CRUD-маршрути `/api/projects`, `/api/tasks`, статистика `/api/statistics`). Окремий екран **«Серверні дані»** (`/server-data/`, посилання на головній сторінці) працює з ним через `src/services/d1-client.js`. Pinia та IndexedDB не змінюються й ще не синхронізовані з D1.
+
+CRUD API поки без авторизації, тому працює **лише локально** і не публікується (`workers_dev: false`). Запуск:
+
+```bash
+cp .env.example .env.local                                  # VITE_API_URL=http://localhost:8787
+cd taskflow-api && npx wrangler d1 migrations apply taskflow-db --local && npx wrangler dev --port 8787
+npm run dev -- --port 5173 --strictPort                     # у корені, другий термінал
+```
+
 ## Запуск
 
 Клієнт (термінал 1, http://localhost:5173):
