@@ -1,382 +1,161 @@
-# TaskFlow API
+# TaskFlow API (Cloudflare Workers + D1)
 
-Навчальний REST API для PWA-застосунку TaskFlow на Cloudflare Workers (практична робота 2.12).
-Дані демонстраційні: три завдання в масиві `DEMO_TASKS`, бази даних немає, `POST` лише перевіряє дані.
+REST API для PWA-застосунку TaskFlow з постійним зберіганням проєктів і завдань у базі **Cloudflare D1** (практична робота 2.13).
+Код: `src/index.js` (точка входу) → `src/d1-api.js` (маршрути, валідація, SQL); схема бази — `migrations/`.
+
+> **Лише локально.** API не має автентифікації, тому не публікується (`workers_dev: false`, `preview_urls: false`).
+> CORS обмежує браузерні сторінки, але не захищає від прямих HTTP-запитів.
 
 ## Запуск
 
 ```bash
 cd taskflow-api
 npm install
-npx wrangler dev        # http://localhost:8787
-npm test                # автотести маршрутів (Vitest у середовищі Workers)
+npx wrangler d1 migrations apply taskflow-db --local   # таблиці projects і tasks
+npx wrangler dev --port 8787                            # http://localhost:8787
+npm test                                                # автотести (Vitest + тестова D1)
 ```
+
+Перевірка даних SQL-запитом до локальної бази:
+
+```bash
+npx wrangler d1 execute taskflow-db --local --command="SELECT id,title,status,projectId FROM tasks;"
+```
+
+## Схема бази
+
+| Таблиця | Поля | Ключі та обмеження |
+|---|---|---|
+| `projects` | `id`, `name`, `description`, `createdAt`, `updatedAt` | `id` — первинний ключ (UUID); `name` 1–100 символів |
+| `tasks` | `id`, `title`, `description`, `status`, `priority`, `projectId`, `dueDate`, `createdAt`, `updatedAt` | `id` — первинний ключ; `projectId` → `projects(id)` `ON DELETE SET NULL`; `status` ∈ todo / in_progress / done; `priority` ∈ low / medium / high; `dueDate` — `РРРР-ММ-ДД` або `NULL` (міграція 0002) |
+
+Індекси: `idx_tasks_project (projectId)`, `idx_tasks_status (status)`.
 
 ## Загальні правила
 
 | Параметр | Значення |
 |---|---|
-| Базова адреса | локально `http://localhost:8787`, опублікований — `https://taskflow-api.sashkadancer2006.workers.dev` (клієнт: `VITE_TASKFLOW_API_URL`) |
-| Формат | JSON, `Content-Type: application/json; charset=utf-8` |
-| Кешування | `Cache-Control: no-store` |
-| CORS | дозволені Origin: `http://localhost:5173`, `http://127.0.0.1:5173`, `https://yasenoviy-c-44-2-12.sashkadancer2006.workers.dev` |
-| Статуси завдання | `todo`, `progress`, `done` |
-| Пріоритети | `low`, `medium`, `high` |
+| Базова адреса | `http://localhost:8787/api` (клієнт: `VITE_API_URL=http://localhost:8787` у `.env.local`) |
+| Формат | JSON, `Content-Type: application/json; charset=utf-8`; успішні відповіді — `{ "data": ... }` |
+| Помилки | `{ "error": "..." }` |
+| Ідентифікатори | UUID, генерує сервер (`crypto.randomUUID()`) |
+| Час | `createdAt`, `updatedAt` — UTC, ISO 8601 |
+| CORS | дозволені Origin: `http://localhost:5173`, `http://127.0.0.1:5173`; інший Origin → 403 |
 
-Формат помилок:
+| Код | Коли |
+|---|---|
+| 200 | успішне читання або оновлення |
+| 201 | запис створено (POST) |
+| 204 | запис видалено (DELETE) або відповідь на preflight OPTIONS; тіла немає |
+| 400 | помилка валідації, некоректний JSON, невідомий `projectId`, недопустимі параметри списку |
+| 403 | Origin не дозволено |
+| 404 | запис або маршрут не знайдено |
+| 405 | метод не підтримується маршрутом |
+| 415 | тіло POST/PUT без `Content-Type: application/json` |
+| 500 | внутрішня помилка сервера |
 
-| Код | `error` | Коли |
+## Маршрути
+
+| Метод | Маршрут | Результат |
 |---|---|---|
-| 400 | `Bad Request` | тіло запиту — некоректний JSON або не JSON-об’єкт |
-| 404 | `Not Found` | немає завдання з таким `id` або маршруту |
-| 405 | `Method Not Allowed` | метод не підтримується маршрутом (заголовок `Allow` містить дозволені) |
-| 422 | `Validation Error` | JSON коректний, але значення не проходять перевірку; поле `fields` описує кожну помилку |
+| GET | `/api/health` | `{"status":"ok","database":"connected"}` |
+| GET | `/api/projects`, `/api/tasks` | список `{ data: [...] }`, новіші першими |
+| GET | `/api/projects/:id`, `/api/tasks/:id` | один запис `{ data: {...} }` або 404 |
+| POST | `/api/projects`, `/api/tasks` | 201, створений запис |
+| PUT | `/api/projects/:id`, `/api/tasks/:id` | 200, оновлений запис (передаються всі редаговані поля) |
+| DELETE | `/api/projects/:id`, `/api/tasks/:id` | 204 без тіла; неіснуючий запис → 404 `Project not found` / `Task not found` |
+| GET | `/api/statistics` | кількість завдань за статусами (`GROUP BY status`) і кількість проєктів |
 
----
+### Параметри `GET /api/tasks` (додаткові завдання)
 
-## GET /api/health
-
-Перевірка доступності сервера. Параметрів немає.
-
-```http
-GET /api/health
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "status": "ok",
-  "service": "taskflow-api"
-}
-```
-
-## GET /api/tasks
-
-Перелік демонстраційних завдань.
-
-| Параметр | Тип | Опис |
+| Параметр | Опис | Помилка |
 |---|---|---|
-| `status` | рядок | фільтр за статусом: `todo`, `progress`, `done` |
-| `priority` | рядок | фільтр за пріоритетом: `low`, `medium`, `high` |
-| `q` | рядок | пошук у назві та описі без урахування регістру |
-| `limit` | ціле 1–100 | кількість записів на сторінці |
-| `offset` | ціле ≥ 0 | скільки записів пропустити (типово 0) |
+| `status` | `todo`, `in_progress` або `done` → `WHERE status = ?` | 400 `Invalid status filter` |
+| `q` | пошук за частиною назви → `title LIKE ? ESCAPE '\'` (символи `%` і `_` шукаються буквально) | 400, якщо довше 150 символів |
+| `limit` | 1–100; відповідь додатково містить `total`, `limit`, `offset` | 400 `limit: expected integer 1–100` |
+| `offset` | ≥ 0 | 400 `offset: expected integer …` |
 
-`total` — кількість усіх знайдених записів, `data` — записи поточної сторінки. Поля `limit` і `offset` повертаються, якщо їх передано.
+## Приклади
 
-```http
-GET /api/tasks?status=done
-```
+Створення проєкту:
 
 ```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "data": [
-    {
-      "id": 1,
-      "title": "Підготувати макет інтерфейсу",
-      "description": "Перевірити компоненти Framework7",
-      "status": "done",
-      "priority": "medium"
-    }
-  ],
-  "total": 1
-}
-```
-
-Фільтр за пріоритетом і пошук:
-
-```http
-GET /api/tasks?priority=high&q=kanban
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "data": [
-    {
-      "id": 2,
-      "title": "Реалізувати Kanban-дошку",
-      "description": "Налаштувати колонки за статусами",
-      "status": "progress",
-      "priority": "high"
-    }
-  ],
-  "total": 1
-}
-```
-
-Посторінкове виведення:
-
-```http
-GET /api/tasks?limit=1&offset=2
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "data": [
-    {
-      "id": 3,
-      "title": "Перевірити роботу офлайн",
-      "description": "Протестувати дані в IndexedDB",
-      "status": "todo",
-      "priority": "low"
-    }
-  ],
-  "total": 3,
-  "limit": 1,
-  "offset": 2
-}
-```
-
-Помилки — некоректні значення параметрів (усі помилки повертаються разом):
-
-```http
-GET /api/tasks?status=archived&priority=urgent&limit=0&offset=-1
-```
-
-```http
-HTTP/1.1 422 Unprocessable Entity
-Content-Type: application/json; charset=utf-8
-
-{
-  "error": "Validation Error",
-  "fields": {
-    "status": "Невідомий статус фільтра.",
-    "priority": "Невідомий пріоритет фільтра. Допустимі: low, medium, high.",
-    "limit": "limit має бути цілим числом від 1 до 100.",
-    "offset": "offset має бути цілим невід’ємним числом."
-  }
-}
-```
-
-## GET /api/tasks/{id}
-
-Одне завдання за числовим `id`.
-
-```http
-GET /api/tasks/2
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "data": {
-    "id": 2,
-    "title": "Реалізувати Kanban-дошку",
-    "description": "Налаштувати колонки за статусами",
-    "status": "progress",
-    "priority": "high"
-  }
-}
-```
-
-Помилка — завдання не існує:
-
-```http
-GET /api/tasks/999
-```
-
-```http
-HTTP/1.1 404 Not Found
-Content-Type: application/json; charset=utf-8
-
-{
-  "error": "Not Found",
-  "message": "Завдання не знайдено."
-}
-```
-
-## POST /api/tasks/validate
-
-Перевірка даних нового завдання **без збереження**. Тіло — JSON-об’єкт:
-
-| Поле | Обов’язкове | Правило |
-|---|---|---|
-| `title` | так | рядок 1–120 символів (пробіли на краях відкидаються) |
-| `description` | ні | рядок до 500 символів |
-| `status` | ні | `todo` (типово), `progress`, `done` |
-| `priority` | ні | `medium` (типово), `low`, `high` |
-
-```http
-POST /api/tasks/validate
+POST /api/projects
 Content-Type: application/json
 
-{
-  "title": "  Підготувати практичну роботу ",
-  "description": "Перевірити маршрути API",
-  "priority": "high"
-}
+{"name":"TaskFlow Lab 10","description":"D1 practice"}
+```
+
+```http
+HTTP/1.1 201 Created
+
+{"data":{"id":"82927ca5-7aa3-4a25-b584-7f8cedcba948","name":"TaskFlow Lab 10","description":"D1 practice",
+ "createdAt":"2026-12-10T11:08:13.203Z","updatedAt":"2026-12-10T11:08:13.203Z"}}
+```
+
+Створення завдання в проєкті (поля `description`, `status`, `priority`, `projectId`, `dueDate` — необов’язкові):
+
+```http
+POST /api/tasks
+Content-Type: application/json
+
+{"title":"Implement CRUD","description":"Test D1 persistence","status":"todo","priority":"high",
+ "projectId":"82927ca5-7aa3-4a25-b584-7f8cedcba948","dueDate":"2026-12-20"}
+```
+
+```http
+HTTP/1.1 201 Created
+
+{"data":{"id":"64a51b0b-3f89-4c02-b33a-22ed33808d50","title":"Implement CRUD","description":"Test D1 persistence",
+ "status":"todo","priority":"high","projectId":"82927ca5-7aa3-4a25-b584-7f8cedcba948",
+ "createdAt":"2026-12-10T11:08:13.771Z","updatedAt":"2026-12-10T11:08:13.771Z","dueDate":"2026-12-20"}}
+```
+
+Фільтр, пошук і сторінка списку:
+
+```http
+GET /api/tasks?status=todo&q=crud&limit=5&offset=0
 ```
 
 ```http
 HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
 
-{
-  "valid": true,
-  "normalized": {
-    "title": "Підготувати практичну роботу",
-    "description": "Перевірити маршрути API",
-    "status": "todo",
-    "priority": "high"
-  },
-  "message": "Дані перевірено. Збереження до D1 буде в роботі № 10."
-}
+{"data":[{"id":"64a51b0b-…","title":"Implement CRUD", …}],"total":1,"limit":5,"offset":0}
 ```
 
-Помилка перевірки:
+Статистика:
 
 ```http
-POST /api/tasks/validate
+GET /api/statistics
+```
+
+```http
+HTTP/1.1 200 OK
+
+{"data":{"total":1,"byStatus":{"todo":1,"in_progress":0,"done":0},"projects":1}}
+```
+
+Помилки:
+
+```http
+POST /api/tasks
 Content-Type: application/json
 
-{
-  "title": " ",
-  "status": "archived",
-  "priority": "urgent"
-}
-```
-
-```http
-HTTP/1.1 422 Unprocessable Entity
-Content-Type: application/json; charset=utf-8
-
-{
-  "error": "Validation Error",
-  "fields": {
-    "title": "Назва повинна містити від 1 до 120 символів.",
-    "status": "Недопустимий статус завдання.",
-    "priority": "Недопустимий пріоритет завдання."
-  }
-}
-```
-
-Помилка — тіло не є коректним JSON:
-
-```http
-POST /api/tasks/validate
-Content-Type: application/json
-
-{ "title": "Без лапок і дужки
+{"title":"Перевірка","status":"invalid"}
 ```
 
 ```http
 HTTP/1.1 400 Bad Request
-Content-Type: application/json; charset=utf-8
 
-{
-  "error": "Bad Request",
-  "message": "Некоректний JSON."
-}
-```
-
-Помилка — JSON-масив замість об’єкта:
-
-```http
-POST /api/tasks/validate
-Content-Type: application/json
-
-["Перевірити API"]
+{"error":"Invalid status"}
 ```
 
 ```http
-HTTP/1.1 400 Bad Request
-Content-Type: application/json; charset=utf-8
-
-{
-  "error": "Bad Request",
-  "message": "Очікується JSON-об’єкт."
-}
-```
-
-## GET /api/stats
-
-Кількість демонстраційних завдань загалом, за статусами та пріоритетами. Не залежить від даних клієнта (Pinia, IndexedDB).
-
-```http
-GET /api/stats
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{
-  "total": 3,
-  "byStatus": {
-    "todo": 1,
-    "progress": 1,
-    "done": 1
-  },
-  "byPriority": {
-    "low": 1,
-    "medium": 1,
-    "high": 1
-  }
-}
-```
-
-## OPTIONS /api/...
-
-Відповідь на CORS preflight-запит браузера. Тіла немає. Для Origin, якого немає у списку дозволених, повертається `403`.
-
-```http
-OPTIONS /api/tasks/validate
-Origin: http://localhost:5173
-Access-Control-Request-Method: POST
-```
-
-```http
-HTTP/1.1 204 No Content
-Access-Control-Allow-Origin: http://localhost:5173
-Access-Control-Allow-Methods: GET, POST, OPTIONS
-Access-Control-Allow-Headers: Content-Type
-Access-Control-Max-Age: 600
-```
-
-## Інші помилки
-
-Метод не підтримується маршрутом:
-
-```http
-DELETE /api/tasks
-```
-
-```http
-HTTP/1.1 405 Method Not Allowed
-Content-Type: application/json; charset=utf-8
-Allow: GET, OPTIONS
-
-{
-  "error": "Method Not Allowed",
-  "message": "HTTP-метод не підтримується."
-}
-```
-
-Невідомий маршрут:
-
-```http
-GET /api/projects
+DELETE /api/tasks/nonexistent
 ```
 
 ```http
 HTTP/1.1 404 Not Found
-Content-Type: application/json; charset=utf-8
 
-{
-  "error": "Not Found",
-  "message": "Маршрут не знайдено."
-}
+{"error":"Task not found"}
 ```
