@@ -1,161 +1,95 @@
 # TaskFlow API (Cloudflare Workers + D1)
 
-REST API для PWA-застосунку TaskFlow з постійним зберіганням проєктів і завдань у базі **Cloudflare D1** (практична робота 2.13).
-Код: `src/index.js` (точка входу) → `src/d1-api.js` (маршрути, валідація, SQL); схема бази — `migrations/`.
+REST API для PWA-застосунку TaskFlow з обліковими записами, серверними сесіями та контролем власника записів (практична робота 2.14, на основі бази D1 роботи 2.13).
 
-> **Лише локально.** API не має автентифікації, тому не публікується (`workers_dev: false`, `preview_urls: false`).
-> CORS обмежує браузерні сторінки, але не захищає від прямих HTTP-запитів.
+| Файл | Призначення |
+|---|---|
+| `src/index.js` | точка входу: `/api/health`, `/api/auth/*`, захищені `/api/tasks` і `/api/projects` |
+| `src/http.js` | `HttpError`, JSON-відповіді з `Cache-Control: no-store`, перевірка тіла запиту й тексту |
+| `src/auth.js` | реєстрація, вхід, перевірка сесії (`currentUser`), вихід; scrypt і SHA-256 (`node:crypto`) |
+| `src/resources.js` | CRUD завдань і проєктів з умовою `owner_id = ?` у кожному SQL-запиті |
+| `src/rateLimit.js` | обмеження частоти спроб входу (дод. завдання 2) |
+| `migrations/` | 0001 — таблиці, 0002 — `dueDate`, 0003 — `users`, `sessions`, `owner_id`, 0004 — `login_attempts` |
+
+> **Лише локально.** Перевірки виконуються на локальній D1 (`--local`); `workers_dev: false`, `preview_urls: false`.
+> Незахищені маршрути роботи 2.13 (`src/d1-api.js`) видалено: альтернативного шляху до даних без сесії немає.
+> Для scrypt потрібен прапорець `nodejs_compat` (є у `wrangler.jsonc`).
 
 ## Запуск
 
 ```bash
 cd taskflow-api
 npm install
-npx wrangler d1 migrations apply taskflow-db --local   # таблиці projects і tasks
-npx wrangler dev --port 8787                            # http://localhost:8787
-npm test                                                # автотести (Vitest + тестова D1)
+npx wrangler d1 migrations apply DB --local   # міграції 0001–0004
+npx wrangler dev --port 8787                   # http://localhost:8787/api/health → {"ok":true}
+npm test                                       # автотести (Vitest + тестова D1)
 ```
 
-Перевірка даних SQL-запитом до локальної бази:
+Клієнт (корінь репозиторію, `npm run dev`) звертається до `/api` через proxy Vite (`server.proxy` у `vite.config.js`).
 
-```bash
-npx wrangler d1 execute taskflow-db --local --command="SELECT id,title,status,projectId FROM tasks;"
-```
+## Схема
 
-## Схема бази
-
-| Таблиця | Поля | Ключі та обмеження |
+| Таблиця | Поля | Ключі |
 |---|---|---|
-| `projects` | `id`, `name`, `description`, `createdAt`, `updatedAt` | `id` — первинний ключ (UUID); `name` 1–100 символів |
-| `tasks` | `id`, `title`, `description`, `status`, `priority`, `projectId`, `dueDate`, `createdAt`, `updatedAt` | `id` — первинний ключ; `projectId` → `projects(id)` `ON DELETE SET NULL`; `status` ∈ todo / in_progress / done; `priority` ∈ low / medium / high; `dueDate` — `РРРР-ММ-ДД` або `NULL` (міграція 0002) |
+| `users` | `id`, `email`, `password_hash`, `salt`, `created_at` | `id` — UUID; `email` — `UNIQUE` |
+| `sessions` | `token_hash`, `user_id`, `expires_at` | `token_hash` (SHA-256 токена) — первинний ключ; `user_id` → `users(id)` `ON DELETE CASCADE` |
+| `projects` | поля роботи 2.13 + `owner_id` | `owner_id` → `users(id)`; індекс `idx_projects_owner` |
+| `tasks` | поля роботи 2.13 (`projectId`, `dueDate`…) + `owner_id` | `owner_id` → `users(id)`; індекс `idx_tasks_owner` |
+| `login_attempts` | `key`, `failures`, `window_start`, `blocked_until` | `key` — SHA-256 від «email + IP» або IP |
 
-Індекси: `idx_tasks_project (projectId)`, `idx_tasks_status (status)`.
-
-## Загальні правила
-
-| Параметр | Значення |
-|---|---|
-| Базова адреса | `http://localhost:8787/api` (клієнт: `VITE_API_URL=http://localhost:8787` у `.env.local`) |
-| Формат | JSON, `Content-Type: application/json; charset=utf-8`; успішні відповіді — `{ "data": ... }` |
-| Помилки | `{ "error": "..." }` |
-| Ідентифікатори | UUID, генерує сервер (`crypto.randomUUID()`) |
-| Час | `createdAt`, `updatedAt` — UTC, ISO 8601 |
-| CORS | дозволені Origin: `http://localhost:5173`, `http://127.0.0.1:5173`; інший Origin → 403 |
-
-| Код | Коли |
-|---|---|
-| 200 | успішне читання або оновлення |
-| 201 | запис створено (POST) |
-| 204 | запис видалено (DELETE) або відповідь на preflight OPTIONS; тіла немає |
-| 400 | помилка валідації, некоректний JSON, невідомий `projectId`, недопустимі параметри списку |
-| 403 | Origin не дозволено |
-| 404 | запис або маршрут не знайдено |
-| 405 | метод не підтримується маршрутом |
-| 415 | тіло POST/PUT без `Content-Type: application/json` |
-| 500 | внутрішня помилка сервера |
+Записи, створені до міграції 0003, мають `owner_id = NULL` і не показуються жодному акаунту.
 
 ## Маршрути
 
-| Метод | Маршрут | Результат |
-|---|---|---|
-| GET | `/api/health` | `{"status":"ok","database":"connected"}` |
-| GET | `/api/projects`, `/api/tasks` | список `{ data: [...] }`, новіші першими |
-| GET | `/api/projects/:id`, `/api/tasks/:id` | один запис `{ data: {...} }` або 404 |
-| POST | `/api/projects`, `/api/tasks` | 201, створений запис |
-| PUT | `/api/projects/:id`, `/api/tasks/:id` | 200, оновлений запис (передаються всі редаговані поля) |
-| DELETE | `/api/projects/:id`, `/api/tasks/:id` | 204 без тіла; неіснуючий запис → 404 `Project not found` / `Task not found` |
-| GET | `/api/statistics` | кількість завдань за статусами (`GROUP BY status`) і кількість проєктів |
+| Метод і маршрут | Результат |
+|---|---|
+| `POST /api/auth/register` | 201: `token`, `user`, `expiresAt`; 409 — email уже зареєстровано |
+| `POST /api/auth/login` | 200: `token`, `user`, `expiresAt`; 401 — `Invalid credentials`; 429 — забагато спроб (`Retry-After`) |
+| `GET /api/auth/me` | 200: `id`, `email`, `expiresAt`; 401 — `Unauthorized` або `Session expired` |
+| `POST /api/auth/logout` | 200: `{"ok":true}`, сесію видалено з D1 |
+| `GET /api/tasks`, `/api/projects` | масив власних записів |
+| `POST /api/tasks`, `/api/projects` | 201: новий запис (власник — із сесії, `owner_id` з JSON ігнорується) |
+| `GET` / `PUT` / `DELETE /api/tasks/{id}` (і `/api/projects/{id}`) | один запис / оновлення / `{"ok":true}`; чужий або неіснуючий → 404 |
 
-### Параметри `GET /api/tasks` (додаткові завдання)
+Захищені маршрути потребують заголовка `Authorization: Bearer <64 hex>`. Сесія діє 8 годин.
+Проєкт, у якому є завдання, не видаляється (409 `Project is not empty`).
 
-| Параметр | Опис | Помилка |
-|---|---|---|
-| `status` | `todo`, `in_progress` або `done` → `WHERE status = ?` | 400 `Invalid status filter` |
-| `q` | пошук за частиною назви → `title LIKE ? ESCAPE '\'` (символи `%` і `_` шукаються буквально) | 400, якщо довше 150 символів |
-| `limit` | 1–100; відповідь додатково містить `total`, `limit`, `offset` | 400 `limit: expected integer 1–100` |
-| `offset` | ≥ 0 | 400 `offset: expected integer …` |
+Поля завдання: `title` (1–150), `description` (до 2000), `status` (`todo` / `in_progress` / `done`), `priority` (`low` / `medium` / `high`), `projectId` (UUID власного проєкту або `null`; назва `project_id` з методички також приймається), `dueDate` (`РРРР-ММ-ДД` або `null`).
 
-## Приклади
+| Код | Коли |
+|---|---|
+| 400 | некоректні дані, JSON або id |
+| 401 | немає чинної сесії |
+| 404 | запис не знайдено (зокрема чужий — його існування не розкривається) |
+| 405 | метод не підтримується |
+| 409 | email уже зареєстровано; проєкт не порожній |
+| 415 | тіло без `Content-Type: application/json` |
+| 429 | забагато невдалих спроб входу |
 
-Створення проєкту:
+## Обмеження спроб входу (дод. завдання 2)
+
+5 невдалих спроб для пари «email + IP» або 20 невдалих спроб з одного IP за 15 хвилин → блокування на 15 хвилин (відповідь 429 із заголовком `Retry-After`). Перевірка виконується до обчислення scrypt. Ключ «email + IP», а не лише email, щоб сторонній не міг заблокувати чужий акаунт для всіх.
+
+## Приклад
 
 ```http
-POST /api/projects
+POST /api/auth/login
 Content-Type: application/json
 
-{"name":"TaskFlow Lab 10","description":"D1 practice"}
-```
-
-```http
-HTTP/1.1 201 Created
-
-{"data":{"id":"82927ca5-7aa3-4a25-b584-7f8cedcba948","name":"TaskFlow Lab 10","description":"D1 practice",
- "createdAt":"2026-12-10T11:08:13.203Z","updatedAt":"2026-12-10T11:08:13.203Z"}}
-```
-
-Створення завдання в проєкті (поля `description`, `status`, `priority`, `projectId`, `dueDate` — необов’язкові):
-
-```http
-POST /api/tasks
-Content-Type: application/json
-
-{"title":"Implement CRUD","description":"Test D1 persistence","status":"todo","priority":"high",
- "projectId":"82927ca5-7aa3-4a25-b584-7f8cedcba948","dueDate":"2026-12-20"}
-```
-
-```http
-HTTP/1.1 201 Created
-
-{"data":{"id":"64a51b0b-3f89-4c02-b33a-22ed33808d50","title":"Implement CRUD","description":"Test D1 persistence",
- "status":"todo","priority":"high","projectId":"82927ca5-7aa3-4a25-b584-7f8cedcba948",
- "createdAt":"2026-12-10T11:08:13.771Z","updatedAt":"2026-12-10T11:08:13.771Z","dueDate":"2026-12-20"}}
-```
-
-Фільтр, пошук і сторінка списку:
-
-```http
-GET /api/tasks?status=todo&q=crud&limit=5&offset=0
+{"email":"test-a@example.test","password":"<навчальний пароль ≥ 12 символів>"}
 ```
 
 ```http
 HTTP/1.1 200 OK
+Cache-Control: no-store
 
-{"data":[{"id":"64a51b0b-…","title":"Implement CRUD", …}],"total":1,"limit":5,"offset":0}
+{"token":"<64 hex>","user":{"id":"…","email":"test-a@example.test"},"expiresAt":1797354755}
 ```
-
-Статистика:
-
-```http
-GET /api/statistics
-```
-
-```http
-HTTP/1.1 200 OK
-
-{"data":{"total":1,"byStatus":{"todo":1,"in_progress":0,"done":0},"projects":1}}
-```
-
-Помилки:
 
 ```http
 POST /api/tasks
+Authorization: Bearer <token>
 Content-Type: application/json
 
-{"title":"Перевірка","status":"invalid"}
-```
-
-```http
-HTTP/1.1 400 Bad Request
-
-{"error":"Invalid status"}
-```
-
-```http
-DELETE /api/tasks/nonexistent
-```
-
-```http
-HTTP/1.1 404 Not Found
-
-{"error":"Task not found"}
+{"title":"Task A","description":"Lab","status":"todo","priority":"medium","projectId":null}
 ```

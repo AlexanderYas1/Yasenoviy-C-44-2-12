@@ -1,9 +1,31 @@
-// taskflow-api/src/index.js
-// Робота 2.13: демонстраційні маршрути роботи 2.12 замінено на CRUD API з базою D1.
-import { handleApi } from './d1-api.js';
+// taskflow-api/src/index.js — нова точка входу API (робота 2.14).
+// Незахищені маршрути роботи 2.13 (src/d1-api.js) вимкнено й видалено:
+// доступ до /api/tasks і /api/projects можливий лише з чинною сесією.
+import { HttpError, json } from './http.js';
+import { authRoute, currentUser } from './auth.js';
+import { resourceRoute } from './resources.js';
 
 export default {
   async fetch(request, env) {
-    return handleApi(request, env);
+    try {
+      const path = new URL(request.url).pathname;
+      if (path === '/api/health' && request.method === 'GET') {
+        return json({ ok: true });
+      }
+      if (path.startsWith('/api/auth/')) {
+        return await authRoute(request, env.DB, path);
+      }
+      if (/^\/api\/(tasks|projects)(?:\/|$)/.test(path)) {
+        const user = await currentUser(request, env.DB);
+        return await resourceRoute(request, env.DB, path, user.id);
+      }
+      return json({ error: 'Not found' }, 404);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return json({ error: error.message }, error.status, error.headers);
+      }
+      console.error('Request failed', error.name);
+      return json({ error: 'Internal server error' }, 500);
+    }
   },
 };
