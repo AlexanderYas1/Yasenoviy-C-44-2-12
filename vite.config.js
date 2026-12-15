@@ -37,6 +37,8 @@ export default defineConfig({
 
       workbox: {
         navigateFallback: '/index.html',
+        // Робота 2.14: Service Worker не обробляє /api/* (приватні відповіді не кешуються)
+        navigateFallbackDenylist: [/^\/api\//],
         globPatterns: [
           '**/*.{html,js,css,png,svg,ico,woff2}',
         ],
@@ -48,5 +50,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // Робота 2.14: локальний proxy — UI та /api на одному origin (без CORS)
+    proxy: { '/api': 'http://localhost:8787' },
   },
 });

@@ -22,6 +22,21 @@ cd taskflow-api && npx wrangler d1 migrations apply taskflow-db --local && npx w
 npm run dev -- --port 5173 --strictPort                     # у корені, другий термінал
 ```
 
+### Робота 2.14: реєстрація, автентифікація та авторизація (гілка `practical-11-auth`)
+
+Облікові записи й серверні сесії: паролі зберігаються як ключі **scrypt** з випадковою сіллю, токени сесій у D1 — лише як **SHA-256**. Кожен запит до `/api/tasks` і `/api/projects` потребує заголовка `Authorization: Bearer <token>` і працює лише з записами власника (`owner_id` з сесії). Незахищені маршрути роботи 2.13 вимкнено (файл `d1-api.js` видалено).
+
+- `src/App.vue` — навчальна оболонка: форма входу/реєстрації (`src/pages/AuthPage.vue`) або приватний екран (`src/pages/SecureWorkspace.vue`). Попередній `App.vue` з усіма сторінками збережено як `src/AppBeforeAuth.vue` (інтеграція — робота № 12).
+- `src/services/secureApi.js` — запити до `/api` з токеном із `sessionStorage`; `src/store/auth.js` — сховище Pinia `auth`.
+- Додаткові завдання: повідомлення про завершення сесії й повторний вхід; обмеження частоти спроб входу (429); тест, що `owner_id` у JSON ігнорується; локальна копія в IndexedDB окремо для кожного акаунта (`src/services/userCache.js`, база `taskflow-user-<user_id>` видаляється при виході).
+
+Лише локально (локальна D1, `workers_dev: false`). Vite проксіює `/api` на Worker, тому `.env.local` не потрібен:
+
+```bash
+cd taskflow-api && npx wrangler d1 migrations apply DB --local && npx wrangler dev --port 8787
+npm run dev                                                 # у корені, другий термінал → http://localhost:5173
+```
+
 ## Запуск
 
 Клієнт (термінал 1, http://localhost:5173):
