@@ -5,6 +5,7 @@
 	"scripts": {
 		"deploy": "wrangler deploy",
 		"dev": "wrangler dev",
+		"local": "wrangler dev --ip 127.0.0.1 --port 8787",
 		"start": "wrangler dev",
 		"test": "vitest"
 	},

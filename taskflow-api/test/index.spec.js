@@ -196,3 +196,60 @@ describe("Додаткові завдання", () => {
 		expect(row.owner_id).toBe(a.user.id);
 	});
 });
+
+// Робота 2.15: зміна статусу з перевіркою версії (PATCH /api/tasks/:id/status)
+describe("Робота 2.15: версія статусу", () => {
+	const patch = (token, id, status, version) => call("PATCH", `/tasks/${id}/status`, { token, body: { status, version } });
+	const version = async (id) => (await env.DB.prepare("SELECT status, status_version FROM tasks WHERE id = ?").bind(id).first());
+
+	it("Міграція 0005: нова картка має status_version = 0", async () => {
+		const a = await register(A);
+		const task = await create(a.token, "tasks", taskJson());
+		expect(task.status_version).toBe(0);
+	});
+
+	it("PATCH 200 → версія 1; повтор зі старою версією 200 без зміни; застаріла версія 409", async () => {
+		const a = await register(A);
+		const task = await create(a.token, "tasks", taskJson());
+		expect((await patch(a.token, task.id, "in_progress", 0)).status).toBe(200);
+		expect(await version(task.id)).toEqual({ status: "in_progress", status_version: 1 });
+		const repeat = await patch(a.token, task.id, "in_progress", 0);
+		expect(repeat.status).toBe(200);
+		expect(await version(task.id)).toEqual({ status: "in_progress", status_version: 1 });
+		const stale = await patch(a.token, task.id, "done", 0);
+		expect(stale.status).toBe(409);
+		expect((await stale.json()).error).toBe("Status changed on the server");
+		expect(await version(task.id)).toEqual({ status: "in_progress", status_version: 1 });
+	});
+
+	it("Чужа або видалена картка → 404; власник із сесії, а не з тіла запиту", async () => {
+		const a = await register(A);
+		const b = await register(B);
+		const task = await create(a.token, "tasks", taskJson());
+		const foreign = await call("PATCH", `/tasks/${task.id}/status`, { token: b.token, body: { status: "done", version: 0, owner_id: a.user.id } });
+		expect(foreign.status).toBe(404);
+		expect(await version(task.id)).toEqual({ status: "todo", status_version: 0 });
+		expect((await call("DELETE", `/tasks/${task.id}`, { token: a.token })).status).toBe(200);
+		expect((await patch(a.token, task.id, "done", 0)).status).toBe(404);
+	});
+
+	it("Тригер: PUT форми зі зміною опису не змінює версію, зі зміною статусу — збільшує", async () => {
+		const a = await register(A);
+		const task = await create(a.token, "tasks", taskJson());
+		await call("PUT", `/tasks/${task.id}`, { token: a.token, body: taskJson({ description: "Інший опис" }) });
+		expect((await version(task.id)).status_version).toBe(0);
+		await call("PUT", `/tasks/${task.id}`, { token: a.token, body: taskJson({ status: "done" }) });
+		expect(await version(task.id)).toEqual({ status: "done", status_version: 1 });
+	});
+
+	it("Помилки: 400 статус/версія/id, 401 без токена, 405 інший метод", async () => {
+		const a = await register(A);
+		const task = await create(a.token, "tasks", taskJson());
+		expect((await patch(a.token, task.id, "archived", 0)).status).toBe(400);
+		expect((await patch(a.token, task.id, "done", -1)).status).toBe(400);
+		expect((await patch(a.token, task.id, "done", 1.5)).status).toBe(400);
+		expect((await patch(a.token, "7", "done", 0)).status).toBe(400);
+		expect((await patch(undefined, task.id, "done", 0)).status).toBe(401);
+		expect((await call("GET", `/tasks/${task.id}/status`, { token: a.token })).status).toBe(405);
+	});
+});
