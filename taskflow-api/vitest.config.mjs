@@ -12,6 +12,8 @@ export default defineConfig(async () => {
 				miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
 			}),
 		],
-		test: { setupFiles: ["./test/apply-migrations.js"] },
+		// Робота 2.15: тести з десятками викликів scrypt (обмеження спроб входу) тривають ~5 с —
+		// стандартних 5 с Vitest замало, коли паралельно працює wrangler dev.
+		test: { setupFiles: ["./test/apply-migrations.js"], testTimeout: 30000 },
 	};
 });
