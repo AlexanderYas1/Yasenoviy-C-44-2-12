@@ -1,7 +1,10 @@
 <script setup>
 // Робота 2.14: приватний робочий простір — CRUD завдань і проєктів поточного користувача.
+// Робота 2.15: відкривається перемикачем «Завдання і проєкти»; email, строк сесії й «Вийти»
+// перенесено в оболонку App.vue (спільні для дошки й форми). Статус in_progress — «У роботі»,
+// як колонка дошки. Зміна статусу через PUT збільшує status_version (тригер міграції 0005).
 // Адаптація до схеми роботи 2.13: UUID, поле projectId, дедлайн dueDate.
-import { ref, computed, onMounted } from 'vue';
+import { ref, onMounted } from 'vue';
 import { api } from '../services/secureApi.js';
 import { useAuthStore } from '../store/auth.js';
 import { saveSnapshot, readSnapshot } from '../services/userCache.js';
@@ -21,11 +24,9 @@ const error = ref('');
 const offline = ref('');
 const busy = ref(false);
 
-const statusLabels = { todo: 'Нове', in_progress: 'У процесі', done: 'Виконано' };
+const statusLabels = { todo: 'Нове', in_progress: 'У роботі', done: 'Виконано' };
 const priorityLabels = { low: 'Низький', medium: 'Середній', high: 'Високий' };
 const clock = value => new Date(value).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
-// дод. завдання 1: користувач бачить, до котрої години діє сесія
-const sessionUntil = computed(() => auth.expiresAt ? clock(auth.expiresAt * 1000) : '');
 
 function details(row) {
   if (kind.value === 'projects') return '';
@@ -95,10 +96,6 @@ onMounted(() => run(load));
 
 <template>
   <f7-block strong>
-    <p>{{ auth.user.email }}<span v-if="sessionUntil" class="session-until"> · сесія діє до {{ sessionUntil }}</span></p>
-    <f7-button :disabled="busy" @click="run(() => auth.logout())">
-      Вийти
-    </f7-button>
     <label>Розділ
       <select v-model="kind" :disabled="busy"
         @change="reset(); run(load)">
@@ -113,7 +110,7 @@ onMounted(() => run(load));
           <p><label>Опис <textarea v-model="description" maxlength="2000" /></label></p>
           <p><label>Статус <select v-model="status">
             <option value="todo">Нове</option>
-            <option value="in_progress">У процесі</option>
+            <option value="in_progress">У роботі</option>
             <option value="done">Виконано</option>
           </select></label></p>
           <p><label>Пріоритет <select v-model="priority">
@@ -150,6 +147,5 @@ onMounted(() => run(load));
 /* Поля — у тому ж стилі, що й на формі входу (AuthPage.vue): Framework7 прибирає рамки select і textarea */
 input, textarea, select { display: block; width: 100%; border: 1px solid #999;
   padding: 8px; border-radius: 6px; box-sizing: border-box; }
-.session-until { color: #666; font-size: 14px; }
 .offline-note { padding: 8px 10px; border-radius: 6px; background: #fff4e5; color: #8a4b00; }
 </style>

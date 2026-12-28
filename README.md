@@ -37,6 +37,26 @@ cd taskflow-api && npx wrangler d1 migrations apply DB --local && npx wrangler d
 npm run dev                                                 # у корені, другий термінал → http://localhost:5173
 ```
 
+### Робота 2.15: Kanban-дошка, офлайн-синхронізація та публікація (гілка `practical-12-sync`)
+
+Після входу відкривається **Kanban-дошка** (`src/pages/KanbanPage.vue`, колонки «Нові», «У роботі», «Виконано»); перемикач «Завдання і проєкти» відкриває форму CRUD роботи 2.14. Зміна статусу картки працює й без мережі:
+
+- `src/services/boardDb.js` — база IndexedDB `taskflow-board-v12`: `snapshots` (ключ `owner`, останній підтверджений сервером список) і `outbox` (ключ `[owner, taskId]`, бажаний статус, початкова версія, `opId`, повідомлення про конфлікт);
+- `src/services/syncBoard.js` — надсилає чергу (`PATCH /api/tasks/{id}/status` зі статусом і версією), читає свіжий список (`GET /api/tasks`) і записує знімок разом із рішенням щодо черги однією транзакцією; Web Locks серіалізує синхронізацію між вкладками;
+- сервер змінює статус лише за збігу `id`, власника й `status_version` (міграція `0005_status_revision.sql`, тригер збільшує версію); застаріла зміна → **409** і панель «Прийняти стан сервера», видалена картка → **404** і «Прибрати намір».
+
+Один Worker `taskflow-s44-12` віддає і PWA (`dist`), і `/api` (`assets.run_worker_first`), тому клієнт працює з відносним шляхом `/api` і після публікації. Сайт і API роботи 2.12 (гілка `main`) не змінюються.
+
+```bash
+npm run build          # клієнт → dist
+npm run local          # Worker + dist + локальна D1 → http://127.0.0.1:8787 (залишити відкритим)
+npm test               # другий термінал: автотест синхронізації (два навчальні акаунти)
+npm run test:worker    # Vitest для Worker (тестова D1)
+cd taskflow-api && npx wrangler deploy --dry-run
+```
+
+- Опублікований реліз: https://taskflow-s44-12.sashkadancer2006.workers.dev (`/api/health` → `{"ok":true}`)
+
 ## Запуск
 
 Клієнт (термінал 1, http://localhost:5173):
@@ -71,7 +91,16 @@ npm run preview
 
 ## Розгортання
 
-Два проєкти Cloudflare Workers, підключені до цього репозиторію, автоматично публікуються після `git push` у гілку `main`:
+Робота 2.15: навчальний Worker `taskflow-s44-12` (PWA + API + D1 `taskflow-db`) публікується вручну з гілки `practical-12-sync`:
+
+```bash
+npm run build
+cd taskflow-api
+npx wrangler d1 migrations apply DB --remote
+npx wrangler deploy
+```
+
+Два проєкти Cloudflare Workers роботи 2.12, підключені до цього репозиторію, автоматично публікуються після `git push` у гілку `main`:
 
 | Worker | Каталог | Конфігурація |
 |---|---|---|

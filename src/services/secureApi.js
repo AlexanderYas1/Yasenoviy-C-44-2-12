@@ -1,4 +1,5 @@
-// src/services/secureApi.js — запити до захищеного API (робота 2.14).
+// src/services/secureApi.js — запити до захищеного API (роботи 2.14–2.15).
+// Відносний шлях /api: у розробці — Vite proxy, після публікації — той самий Worker.
 // Токен сесії — у sessionStorage (навчальний варіант: доступний JavaScript, вразливий до XSS).
 const key = 'taskflow.session';
 
@@ -8,8 +9,8 @@ export const session = {
   clear: () => sessionStorage.removeItem(key),
 };
 
-export async function api(path, method = 'GET', data) {
-  const token = session.get();
+// Робота 2.15: token можна передати явно (syncBoard), інакше — токен поточної сесії
+export async function api(path, method = 'GET', data, token = session.get()) {
   const response = await fetch(`/api${path}`, {
     method,
     cache: 'no-store',

@@ -50,7 +50,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
-    // Робота 2.14: локальний proxy — UI та /api на одному origin (без CORS)
+    // Робота 2.14: локальний proxy — UI та /api на одному origin (без CORS).
+    // Робота 2.15: у production той самий origin дає один Worker (dist + /api).
     proxy: { '/api': 'http://localhost:8787' },
   },
 });
