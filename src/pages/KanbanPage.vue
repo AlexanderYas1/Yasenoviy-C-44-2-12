@@ -1,10 +1,12 @@
 <script setup>
-// src/pages/KanbanPage.vue — Kanban-дошка з офлайн-чергою змін статусу (робота 2.15).
+// src/pages/KanbanPage.vue — Kanban-дошка з офлайн-чергою змін статусу (робота 2.15)
+// і лічильником невирішених конфліктів статусу (робота 2.16).
 // Картки — зі знімка snapshots (останній стан, підтверджений D1); незавершені наміри з outbox
 // накладаються поверх знімка відразу після запису в IndexedDB.
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { readBoard, enqueue, dismiss, onBoardChange } from '../services/boardDb.js';
 import { syncBoard } from '../services/syncBoard.js';
+import { isStatusConflict } from '../services/statusConflict.js';
 import { session } from '../services/secureApi.js';
 
 const props = defineProps({ owner: { type: String, required: true } });
@@ -25,6 +27,9 @@ const error = ref('');
 const pendingById = computed(() => new Map(pending.value.map(edit => [edit.taskId, edit])));
 // Відкладені вибори, які не вдалося застосувати (409 — конфлікт, 404 — картка недоступна)
 const issues = computed(() => pending.value.filter(edit => edit.issue));
+// Робота 2.16: скільки записів черги сервер відхилив через розбіжність статусів (HTTP 409).
+// Запис із 404 лишається в черзі до рішення користувача, але конфліктом не вважається.
+const conflictCount = computed(() => pending.value.filter(isStatusConflict).length);
 
 // Статус на екрані: намір без конфлікту показується поверх підтвердженого знімка
 function shownStatus(card) {
@@ -100,7 +105,9 @@ onUnmounted(() => {
 <template>
   <f7-block class="board-block">
     <p class="board-state" data-test="board-state">
-      {{ online ? 'Онлайн' : 'Офлайн' }} · У черзі: {{ pending.length }}
+      {{ online ? 'Онлайн' : 'Офлайн' }}
+      · У черзі: <span data-test="queue-count">{{ pending.length }}</span>
+      · Конфліктів: <span data-test="conflict-count">{{ conflictCount }}</span>
     </p>
     <f7-button outline :disabled="syncing" @click="sync">
       {{ syncing ? 'Синхронізація…' : 'Синхронізувати' }}
@@ -111,7 +118,7 @@ onUnmounted(() => {
       <p><b>{{ edit.title }}</b> · {{ edit.issue }}</p>
       <p>Ваш вибір: {{ labels[edit.status] }}.</p>
       <button type="button" class="issue-button" @click="resolve(edit)">
-        {{ cards.some(card => card.id === edit.taskId) ? 'Прийняти стан сервера' : 'Прибрати намір' }}
+        {{ isStatusConflict(edit) ? 'Прийняти стан сервера' : 'Прибрати намір' }}
       </button>
     </div>
 

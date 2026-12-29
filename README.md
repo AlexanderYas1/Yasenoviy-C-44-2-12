@@ -57,6 +57,25 @@ cd taskflow-api && npx wrangler deploy --dry-run
 
 - Опублікований реліз: https://taskflow-s44-12.sashkadancer2006.workers.dev (`/api/health` → `{"ok":true}`)
 
+### Робота 2.16: лічильник конфліктів на Kanban-дошці (гілка `practical-13-conflicts`)
+
+Поряд із довжиною черги дошка показує кількість **невирішених конфліктів статусу**: `Онлайн · У черзі: 2 · Конфліктів: 2`.
+
+- `src/services/syncBoard.js` — у разі 409 або 404 передає числовий `error.status` у поле `issueStatus`;
+- `src/services/boardDb.js` — `settle()` записує до запису outbox `issueStatus` і пояснення `issue`;
+- `src/services/statusConflict.js` — `isStatusConflict(edit)`: для нових записів конфлікт — `issueStatus === 409`; для записів, збережених до 2.16 (без `issueStatus`), — збіг тексту `issue` з попереднім повідомленням про конфлікт;
+- `src/pages/KanbanPage.vue` — `conflictCount = pending.filter(isStatusConflict).length`;
+- `tests/conflict-count.test.mjs` — 4 тести: нові й раніше збережені записи, підрахунок після прийняття рішень.
+
+Зміна офлайн дає «У черзі: 1, конфліктів: 0» (сервер ще не відповів), відповідь 409 — «1 і 1», видалена картка (404) — «1 і 0» до рішення користувача.
+
+```bash
+node --test tests/conflict-count.test.mjs   # 4 успішні тести, сервер не потрібен
+npm run build
+cd taskflow-api && npx wrangler d1 migrations apply DB --local && cd ..
+npm run local                               # http://127.0.0.1:8787
+```
+
 ## Запуск
 
 Клієнт (термінал 1, http://localhost:5173):

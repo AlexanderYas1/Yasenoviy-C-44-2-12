@@ -3,7 +3,8 @@
 //  • snapshots, ключ owner — останній підтверджений сервером список карток власника
 //    (для кожної: id, title, status, status_version);
 //  • outbox, ключ [owner, taskId] — незавершені наміри користувача: бажаний статус,
-//    початкова версія, назва, ключ конкретної зміни (opId) і повідомлення про конфлікт (issue).
+//    початкова версія, назва, ключ конкретної зміни (opId), повідомлення про проблему (issue)
+//    і, починаючи з роботи 2.16, числовий код відповіді сервера (issueStatus: 409 або 404).
 // Записи різних акаунтів розділяє поле owner (= user.id із перевіреної сесії).
 import { openDB } from 'idb';
 
@@ -70,10 +71,11 @@ export async function settle(owner, decisions, cards) {
   const tx = db.transaction(['snapshots', 'outbox'], 'readwrite');
   const outbox = tx.objectStore('outbox');
   await tx.objectStore('snapshots').put({ owner, cards, savedAt: new Date().toISOString() });
-  for (const { edit, issue } of decisions) {
+  for (const { edit, issue, issueStatus } of decisions) {
     const current = await outbox.get([owner, edit.taskId]);
     if (!current || current.opId !== edit.opId) continue;
-    if (issue) await outbox.put({ ...current, issue });
+    // робота 2.16: поряд із поясненням issue зберігаємо числовий код відповіді (409/404)
+    if (issue) await outbox.put({ ...current, issue, issueStatus });
     else await outbox.delete([owner, edit.taskId]);
   }
   await tx.done;

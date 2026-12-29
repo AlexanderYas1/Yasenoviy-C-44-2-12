@@ -1,4 +1,5 @@
-// src/services/syncBoard.js — синхронізація черги дошки з API (робота 2.15, Додаток Б).
+// src/services/syncBoard.js — синхронізація черги дошки з API (робота 2.15, Додаток Б;
+// робота 2.16 — код відповіді 409/404 зберігається в полі issueStatus).
 // Адаптація: api() з роботи 2.14 бере токен із sessionStorage; параметр token
 // передається явно, щоб уся синхронізація йшла від імені того самого власника.
 import { readBoard, settle } from './boardDb.js';
@@ -19,9 +20,13 @@ export async function syncBoard(owner, token) {
       } catch (error) {
         // мережа, 401, 5xx — запис лишається в черзі для наступної спроби
         if (![404, 409].includes(error.status)) throw error;
-        decisions.push({ edit, issue: error.status === 409
-          ? 'Статус змінився в іншій вкладці.'
-          : 'Завдання більше недоступне.' });
+        decisions.push({
+          edit,
+          issueStatus: error.status, // робота 2.16: числовий код 409 або 404
+          issue: error.status === 409
+            ? 'Статус змінився в іншій вкладці.'
+            : 'Завдання більше недоступне.',
+        });
       }
     }
     // Якщо GET завершиться мережевою помилкою, settle() не виконається і всі записи
